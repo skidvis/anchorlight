@@ -2,9 +2,9 @@
 
 Every video call gets its own light colour, as a memory anchor.
 
-When your webcam turns on, a WiZ smart bulb takes the next colour in a 24-state
-rotation. When the camera turns off, the bulb goes dark. Every call is logged
-with its start time, end time, and colour.
+When your webcam turns on, a WiZ smart bulb takes the next colour in a 12-colour
+rotation (24 with the optional dim tier). When the camera turns off, the bulb
+goes dark. Every call is logged with its start time, end time, and colour.
 
 Windows 10/11. One dependency.
 
@@ -149,10 +149,9 @@ it into a specific one.
 
 ### Alternative: Startup folder
 
-`meeting_hue_startup.vbs` does the same job via the Startup folder — put it
-beside `meeting_hue.py` and drop a shortcut into `shell:startup`
-(<kbd>Win</kbd>+<kbd>R</kbd>). It will not work where policy blocks Windows
-Script Host, and it cannot restart on crash.
+Drop a shortcut to `meeting_hue.bat` into `shell:startup`
+(<kbd>Win</kbd>+<kbd>R</kbd>). Simpler, but it cannot restart on crash and gives
+you no control over the login delay.
 
 ---
 
@@ -167,6 +166,9 @@ All at the top of `meeting_hue.py`.
 | `OFF_GRACE_SECONDS` | `5` | How long the camera must stay off before the call ends. Debounce only — set to `0` for literal behaviour |
 | `IDLE_DIMMING` | `0` | `0` switches the bulb off between calls; `1`–`100` gives dim warm white instead |
 | `IDLE_KELVIN` | `2700` | Colour temperature of the idle white, if `IDLE_DIMMING > 0` |
+| `FULL_BRIGHTNESS` | `100` | Brightness of the bright tier, 0–100 |
+| `DIM_BRIGHTNESS` | `70` | Brightness of the dim tier. Lower is more clearly distinct from its bright twin, but harder to see |
+| `USE_DIM_TIER` | `False` | `True` adds the dim half, 24 states instead of 12 |
 | `LOG_PATH` | `~\meeting_colors.csv` | Where calls get logged |
 
 `OFF_GRACE_SECONDS`, not `POLL_SECONDS`, is what determines how fast the light
@@ -175,8 +177,9 @@ grace period and happens within one poll.
 
 ### The palette
 
-Twelve colours, each available bright or dim, for 24 states before anything
-repeats. At four calls a day that is six days.
+Twelve colours, all at full brightness by default — three days at four calls a
+day before anything repeats. Each colour is normalised so its strongest channel
+hits 255, which is free brightness at the same hue.
 
 The colours are hand-picked rather than evenly spaced around a hue wheel. An
 even spread sounds more elegant and is much worse in practice: it produces
@@ -184,9 +187,17 @@ neighbouring colours nobody can tell apart, plus several that RGB bulbs render
 as muddy grey-green. Discriminability is the entire point, so the list is
 tuned for it.
 
-Brightness is a deliberate second dimension. Twelve hues is roughly where people
-stop reliably distinguishing colours; adding a bright/dim tier doubles the space
-rather than adding to it.
+Set `USE_DIM_TIER = True` to add a dim copy of every colour, doubling the
+rotation to 24 states. Twelve hues is roughly where people stop reliably
+distinguishing colours, so brightness as a second dimension multiplies the space
+rather than adding to it. It is off by default because a dim saturated colour is
+genuinely hard to see in a lit room.
+
+**On brightness generally:** WiZ bulbs have separate RGB and white LEDs, and a
+saturated colour only lights the RGB set — so `FULL_BRIGHTNESS = 100` is dimmer
+than the same bulb showing white. That is the hardware, not a setting. If colour
+mode is too dim for your room, a second bulb pointed at the same wall does more
+than any value here.
 
 ---
 

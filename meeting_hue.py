@@ -34,6 +34,7 @@ from pywizlight import PilotBuilder, discovery, wizlight
 # not the one lighting your face.
 BULB_IPS = [
     "192.168.86.80",
+    "192.168.86.189"
 ]
 
 POLL_SECONDS = 1         # a registry read is a few microseconds, so this is
@@ -48,6 +49,19 @@ OFF_GRACE_SECONDS = 5    # camera must stay off this long before the call ends.
 IDLE_KELVIN = 2700       # warm white, only used if IDLE_DIMMING > 0
 IDLE_DIMMING = 0         # 0 = switch the bulbs off between calls.
                          # Set to e.g. 60 for dim warm white instead.
+
+# Brightness, 0-100.
+# NOTE: WiZ bulbs have separate RGB and white LEDs, and a saturated colour only
+# lights the RGB set -- so 100 here is dimmer than the same bulb showing white.
+# That is the hardware, not a setting. If colour mode is too dim for your room,
+# a second bulb pointed at the same wall does more than any value here.
+FULL_BRIGHTNESS = 100
+DIM_BRIGHTNESS = 70      # the dim half of the rotation. Lower = more clearly
+                         # distinct from its bright twin, but harder to see.
+
+USE_DIM_TIER = False      # False = 12 states instead of 24, all at full
+                         # brightness. Fewer colours before repeats, but nothing
+                         # ever looks underlit.
 
 LOG_PATH = os.path.expanduser(r"~\meeting_colors.csv")
 STATE_PATH = os.path.expanduser(r"~\.meeting_hue_state.json")
@@ -75,8 +89,19 @@ PALETTE = [
     ("rose",        (255,  60, 110)),
 ]
 
-STATES = ([(n, rgb, 100) for n, rgb in PALETTE] +
-          [(f"{n} (dim)", rgb, 45) for n, rgb in PALETTE])
+def _normalise(rgb):
+    """Scale so the strongest channel hits 255 -- free brightness, same hue."""
+    peak = max(rgb)
+    if peak == 0:
+        return rgb
+    return tuple(min(255, round(c * 255 / peak)) for c in rgb)
+
+
+PALETTE = [(name, _normalise(rgb)) for name, rgb in PALETTE]
+
+STATES = [(n, rgb, FULL_BRIGHTNESS) for n, rgb in PALETTE]
+if USE_DIM_TIER:
+    STATES += [(f"{n} (dim)", rgb, DIM_BRIGHTNESS) for n, rgb in PALETTE]
 
 
 def next_colour():
@@ -218,7 +243,7 @@ async def do_test():
     print("you cannot tell apart in your actual room.\n")
     for name, rgb in PALETTE:
         print(f"  {name}")
-        await set_colour(rgb, 100)
+        await set_colour(rgb, FULL_BRIGHTNESS)
         await asyncio.sleep(3)
     await set_idle()
     print("\nBack to idle white.")
