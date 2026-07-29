@@ -1,4 +1,4 @@
-# meeting-hue
+# anchorlight
 
 Every video call gets its own light colour, as a memory anchor.
 
