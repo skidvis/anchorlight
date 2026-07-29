@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+
+# Runtime output -- yours, not the repo's
+meeting_hue.log
+meeting_colors.csv
+.meeting_hue_state.json
