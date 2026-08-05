@@ -2,8 +2,10 @@
 """
 meeting_hue.py -- camera on, light goes a new colour. Camera off, warm white.
 
-That is the whole program. Every time your webcam comes on, the WiZ bulbs take
-the next colour in a 24-state rotation, so no two calls in a day look alike.
+That is the whole program. Every time your webcam comes on, the WiZ bulbs jump
+to a colour roughly opposite the last one on the wheel -- red, then mint, then
+magenta -- so back-to-back calls never look similar, and every colour in the
+rotation gets used before any repeats.
 Each one is logged with its start and end time so you can look up afterwards
 which colour went with which meeting.
 
@@ -21,6 +23,7 @@ import asyncio
 import csv
 import datetime as dt
 import json
+import math
 import os
 import sys
 
@@ -33,8 +36,7 @@ from pywizlight import PilotBuilder, discovery, wizlight
 # Run --discover to find these. Use a bulb in your peripheral vision,
 # not the one lighting your face.
 BULB_IPS = [
-    "192.168.86.80",
-    "192.168.86.189"
+    "192.168.86.80"
 ]
 
 POLL_SECONDS = 1         # a registry read is a few microseconds, so this is
@@ -103,6 +105,15 @@ STATES = [(n, rgb, FULL_BRIGHTNESS) for n, rgb in PALETTE]
 if USE_DIM_TIER:
     STATES += [(f"{n} (dim)", rgb, DIM_BRIGHTNESS) for n, rgb in PALETTE]
 
+# Walk the palette 5 steps at a time instead of 1, so each colour lands roughly
+# 150 degrees round the wheel from the last -- red, mint, magenta, chartreuse,
+# never red then orange. 5 is coprime with 12 (and with 24), so the stride still
+# visits every state before repeating.
+STRIDE = 5
+assert math.gcd(STRIDE, len(STATES)) == 1, (
+    f"STRIDE {STRIDE} shares a factor with {len(STATES)} states -- the rotation "
+    "would only ever show a fraction of the palette. Pick a coprime stride.")
+
 
 def next_colour():
     """Next colour in the rotation. Index survives restarts."""
@@ -119,7 +130,7 @@ def next_colour():
             json.dump(state, fh)
     except Exception as exc:
         print(f"  ! could not save rotation state: {exc}", file=sys.stderr)
-    return STATES[idx % len(STATES)]
+    return STATES[idx * STRIDE % len(STATES)]
 
 
 # ---------------------------------------------------------------------------
