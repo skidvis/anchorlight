@@ -8,7 +8,7 @@ magenta -- so back-to-back calls never look similar, and every colour in the
 rotation gets used before any repeats.
 Each one is logged with its start and end time so you can look up afterwards
 which colour went with which meeting. A BUSY Bar, if you have one, goes the
-same colour with today's date across it while the camera is live.
+same colour with a running call timer across it while the camera is live.
 
     pip install pywizlight
     python meeting_hue.py --discover    # find your bulbs' IPs
@@ -239,7 +239,18 @@ async def set_idle():
 # there (timeout 0) until the matching DELETE. A filled rectangle covering the
 # whole matrix is the background; later elements draw over earlier ones.
 
-def _draw_payload(rgb):
+def _elapsed(started_at, now):
+    """m:ss since started_at, h:mm:ss once past an hour."""
+    h, rem = divmod(int((now - started_at).total_seconds()), 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+assert _elapsed(dt.datetime(2020, 1, 1), dt.datetime(2020, 1, 1, 0, 9, 5)) == "9:05"
+assert _elapsed(dt.datetime(2020, 1, 1), dt.datetime(2020, 1, 1, 1, 2, 3)) == "1:02:03"
+
+
+def _draw_payload(rgb, text, notify):
     colour = "#%02X%02X%02XFF" % tuple(rgb)
     # Perceived luminance, not a plain average -- green reads far brighter than
     # blue at the same value, so black-on-amber and white-on-deep-blue both win.
@@ -247,22 +258,25 @@ def _draw_payload(rgb):
     return {
         "application_name": "meeting_hue",
         "priority": BUSY_PRIORITY,
-        "led_notification_color": colour,
+        # Only on the first draw of a call. Sending it on every timer tick
+        # replays the notification animation once a second, which reads as the
+        # bar flashing a colour that is not the one you asked for.
+        **({"led_notification_color": colour} if notify else {}),
         "elements": [
             {"id": "bg", "type": "rectangle", "timeout": 0,
              "display": "front", "x": 0, "y": 0,
              "width": 72, "height": 16,
              "fill": "solid", "fill_colors": [colour], "border_width": 0},
             {"id": "status", "type": "text", "timeout": 0,
-             "text": dt.datetime.now().strftime("%b %d"), "font": "normal",
+             "text": text, "font": "normal",
              "color": "#000000FF" if bright else "#FFFFFFFF",
              "display": "front", "align": "center", "x": 36, "y": 8},
         ],
     }
 
 
-def busy_bar(rgb=None):
-    """Fill the bar's front display with rgb and write ON AIR. None clears."""
+def busy_bar(rgb=None, text=None, notify=True):
+    """Fill the bar's front display with rgb and text. rgb None clears."""
     if not BUSY_URL:
         return
     url = BUSY_URL.rstrip("/") + "/display/draw"
@@ -271,7 +285,11 @@ def busy_bar(rgb=None):
         headers["x-api-token"] = BUSY_TOKEN
     if rgb:
         req = urllib.request.Request(
-            url, json.dumps(_draw_payload(rgb)).encode(), headers)
+            url,
+            json.dumps(_draw_payload(
+                rgb, text or dt.datetime.now().strftime("%b %d"),
+                notify)).encode(),
+            headers)
     else:
         req = urllib.request.Request(
             url + "?application_name=meeting_hue", headers=headers,
@@ -343,6 +361,8 @@ async def run():
     started_at = None
     label = None
     off_since = None
+    rgb = None
+    bar_text = None
 
     await set_idle()
     print(f"Running. Log: {LOG_PATH}\nCtrl-C to stop.\n")
@@ -354,12 +374,16 @@ async def run():
         if live and not on:
             label, rgb, dimming = next_colour()
             await set_colour(rgb, dimming)
-            busy_bar(rgb)
+            bar_text = _elapsed(now, now)
+            busy_bar(rgb, bar_text)
             on, started_at, off_since = True, now, None
             print(f"{now:%H:%M}  ON   {label}")
 
         elif live and on:
             off_since = None
+            if _elapsed(started_at, now) != bar_text:
+                bar_text = _elapsed(started_at, now)
+                busy_bar(rgb, bar_text, notify=False)
 
         elif not live and on:
             if off_since is None:
