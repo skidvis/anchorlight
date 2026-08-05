@@ -7,7 +7,8 @@ to a colour roughly opposite the last one on the wheel -- red, then mint, then
 magenta -- so back-to-back calls never look similar, and every colour in the
 rotation gets used before any repeats.
 Each one is logged with its start and end time so you can look up afterwards
-which colour went with which meeting.
+which colour went with which meeting. A BUSY Bar, if you have one, goes the
+same colour with today's date across it while the camera is live.
 
     pip install pywizlight
     python meeting_hue.py --discover    # find your bulbs' IPs
@@ -26,6 +27,7 @@ import json
 import math
 import os
 import sys
+import urllib.request
 
 from pywizlight import PilotBuilder, discovery, wizlight
 
@@ -64,6 +66,15 @@ DIM_BRIGHTNESS = 70      # the dim half of the rotation. Lower = more clearly
 USE_DIM_TIER = False      # False = 12 states instead of 24, all at full
                          # brightness. Fewer colours before repeats, but nothing
                          # ever looks underlit.
+
+# BUSY Bar. Over USB it answers on 10.0.4.20 with no auth. Over WiFi use the
+# bar's LAN address and put its access key (Settings -> Network -> HTTP API) in
+# BUSY_TOKEN. Set BUSY_URL to "" to skip the bar entirely.
+BUSY_URL = "http://10.0.4.20/api"
+BUSY_TOKEN = ""
+BUSY_PRIORITY = 90       # a running BUSY/CUSTOM work session draws at 90, and
+                         # the bar only accepts >= the active app's priority.
+                         # Lower this if you would rather the bar win.
 
 LOG_PATH = os.path.expanduser(r"~\meeting_colors.csv")
 STATE_PATH = os.path.expanduser(r"~\.meeting_hue_state.json")
@@ -218,6 +229,57 @@ async def set_idle():
                     brightness=int(IDLE_DIMMING * 255 / 100)))
         except Exception as exc:
             print(f"  ! bulb {ip}: {exc}", file=sys.stderr)
+    busy_bar()
+
+
+# ---------------------------------------------------------------------------
+# BUSY BAR
+# ---------------------------------------------------------------------------
+# POST /api/display/draw puts elements on the 72x16 front matrix and leaves them
+# there (timeout 0) until the matching DELETE. A filled rectangle covering the
+# whole matrix is the background; later elements draw over earlier ones.
+
+def _draw_payload(rgb):
+    colour = "#%02X%02X%02XFF" % tuple(rgb)
+    # Perceived luminance, not a plain average -- green reads far brighter than
+    # blue at the same value, so black-on-amber and white-on-deep-blue both win.
+    bright = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) > 140
+    return {
+        "application_name": "meeting_hue",
+        "priority": BUSY_PRIORITY,
+        "led_notification_color": colour,
+        "elements": [
+            {"id": "bg", "type": "rectangle", "timeout": 0,
+             "display": "front", "x": 0, "y": 0,
+             "width": 72, "height": 16,
+             "fill": "solid", "fill_colors": [colour], "border_width": 0},
+            {"id": "status", "type": "text", "timeout": 0,
+             "text": dt.datetime.now().strftime("%b %d"), "font": "normal",
+             "color": "#000000FF" if bright else "#FFFFFFFF",
+             "display": "front", "align": "center", "x": 36, "y": 8},
+        ],
+    }
+
+
+def busy_bar(rgb=None):
+    """Fill the bar's front display with rgb and write ON AIR. None clears."""
+    if not BUSY_URL:
+        return
+    url = BUSY_URL.rstrip("/") + "/display/draw"
+    headers = {"Content-Type": "application/json"}
+    if BUSY_TOKEN:
+        headers["x-api-token"] = BUSY_TOKEN
+    if rgb:
+        req = urllib.request.Request(
+            url, json.dumps(_draw_payload(rgb)).encode(), headers)
+    else:
+        req = urllib.request.Request(
+            url + "?application_name=meeting_hue", headers=headers,
+            method="DELETE")
+    try:
+        urllib.request.urlopen(req, timeout=2).close()
+    except Exception as exc:
+        print(f"  ! busy bar: {exc}", file=sys.stderr)
 
 
 def log_call(started, ended, label):
@@ -292,6 +354,7 @@ async def run():
         if live and not on:
             label, rgb, dimming = next_colour()
             await set_colour(rgb, dimming)
+            busy_bar(rgb)
             on, started_at, off_since = True, now, None
             print(f"{now:%H:%M}  ON   {label}")
 
